@@ -1,0 +1,12 @@
+{
+  "name": "aura-check",
+  "version": "1.0.0",
+  "description": "Rate your friends' aura and see who tops the squad leaderboard.",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
