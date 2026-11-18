@@ -54,6 +54,24 @@ function rememberSquad(code, name) {
   store.set('aura-squads', JSON.stringify(list.slice(0, 20)));
 }
 
+// Member count and this person's score in each of their squads, shown on the dashboard.
+const squadInfo = {};
+async function loadSquadInfo() {
+  const results = await Promise.all(mySquads().map(async (s) => {
+    const token = store.get(tokenKey(s.code));
+    if (!token) return false;
+    try {
+      const g = await rpc('aura_group', { p_code: s.code, p_token: token });
+      const mine = g.members.find((m) => m.id === g.me);
+      squadInfo[s.code] = { members: g.members.length, score: mine ? mine.score : null };
+      return true;
+    } catch { return false; }
+  }));
+  // Fill the numbers in, unless someone is rating or typing right now.
+  if (results.some(Boolean) && state.code === PUBLIC_CODE && state.group && !state.modal
+    && document.activeElement?.tagName !== 'INPUT') render();
+}
+
 // The database lives in Supabase; the site only calls the aura_* functions there.
 const { url: SUPABASE_URL, key: SUPABASE_KEY } = window.AURA_CONFIG || {};
 const myToken = () => (state.code && store.get(tokenKey(state.code))) || null;
@@ -293,20 +311,29 @@ function renderHome() {
       h('p', { class: 'lead' }, 'Rate anyone. Get rated by everyone. Or start a squad for just your people. No glazing allowed.')),
     ...sections,
     h('h3', { class: 'section-title' }, 'Squads'),
-    squads.length > 0 && h('section', { class: 'card' },
-      h('h2', null, 'Your squads'),
-      h('ul', { class: 'squads' }, squads.map((s) => h('li', null,
-        h('a', { href: `/g/${s.code}`, onclick: (e) => { e.preventDefault(); go(`/g/${s.code}`); } },
-          h('span', { class: 'avatar-sm' }, initials(s.name)),
-          h('span', { class: 'who' }, h('span', { class: 'name' }, s.name), h('span', { class: 'meta' }, `Code ${s.code}`)),
-          h('span', { class: 'chev', 'aria-hidden': 'true' }, '→')))))),
     h('section', { class: 'card' },
-      h('h2', null, 'Start a squad'),
-      h('p', { class: 'sub' }, 'A separate board for just your group. You get a link to drop in the group chat.'),
+      h('h2', null, squads.length > 0 ? `Your squads (${squads.length})` : 'Your squads'),
+      squads.length === 0
+        ? h('p', { class: 'sub' }, 'No squads yet. Start one below or pull up with a code, and it will show here.')
+        : h('ul', { class: 'squads' }, squads.map((s) => {
+          const info = squadInfo[s.code];
+          const meta = info
+            ? `${info.members} ${info.members === 1 ? 'member' : 'members'} · ${info.score == null ? 'not rated yet' : `your aura ${info.score}`}`
+            : `Code ${s.code}`;
+          return h('li', null,
+            h('a', { href: `/g/${s.code}`, onclick: (e) => { e.preventDefault(); go(`/g/${s.code}`); } },
+              h('span', { class: 'avatar-sm' }, initials(s.name)),
+              h('span', { class: 'who' }, h('span', { class: 'name' }, s.name), h('span', { class: 'meta' }, meta)),
+              h('span', { class: 'chev', 'aria-hidden': 'true' }, '→')));
+        }))),
+    h('section', { class: 'card' },
+      h('h2', null, squads.length > 0 ? 'Start another squad' : 'Start a squad'),
+      h('p', { class: 'sub' }, 'A separate board for just your group. You get a link to drop in the group chat. Make as many as you want.'),
       form(async (data) => {
         const res = await rpc('aura_create_group', { p_group_name: data.get('groupName'), p_name: data.get('name') });
         store.set(tokenKey(res.code), res.token);
         store.set('aura-name', res.member.name);
+        rememberSquad(res.code, String(data.get('groupName')).trim());
         go(`/g/${res.code}`);
       },
       h('label', { for: 'groupName' }, 'Squad name'),
@@ -496,6 +523,8 @@ async function route() {
     if (document.hidden || state.modal || document.activeElement?.tagName === 'INPUT') return;
     refresh().catch(() => {});
   }, 8000);
+
+  if (state.code === PUBLIC_CODE) loadSquadInfo();
 
   const g = state.group;
   const wantRate = Number(new URLSearchParams(location.search).get('rate'));
