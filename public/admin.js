@@ -39,6 +39,7 @@ async function load(key) {
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.code === 'P0001' && data.message) || 'Something went wrong.');
+  if (data && data.error) throw new Error(data.error);
   return data;
 }
 

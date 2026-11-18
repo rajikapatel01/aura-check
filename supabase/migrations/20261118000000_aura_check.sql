@@ -58,6 +58,14 @@ create table if not exists public.aura_admin_keys (
   created_at timestamptz not null default now()
 );
 
+-- Wrong-passcode attempts on the admin page, used to throttle guessing.
+create table if not exists public.aura_admin_attempts (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now()
+);
+create index if not exists aura_admin_attempts_time on public.aura_admin_attempts (created_at);
+
+alter table public.aura_admin_attempts enable row level security;
 alter table public.aura_groups enable row level security;
 alter table public.aura_members enable row level security;
 alter table public.aura_ratings enable row level security;
@@ -165,8 +173,9 @@ declare
 begin
   perform public.aura__clean_name(p_name, 'Your name');
   loop
-    select string_agg(substr(v_alphabet, 1 + floor(random() * length(v_alphabet))::int, 1), '') into v_code
-    from generate_series(1, 6);
+    -- 8 characters from a cryptographically secure source, so codes can't be guessed.
+    select string_agg(substr(v_alphabet, 1 + get_byte(uuid_send(gen_random_uuid()), i) % length(v_alphabet), 1), '')
+    into v_code from generate_series(0, 7) as i;
     begin
       insert into public.aura_groups (code, name) values (v_code, v_group_name);
       exit;
@@ -242,17 +251,25 @@ begin
   end if;
 end $$;
 
--- Everything the /admin page shows. Needs the admin passcode.
+-- Everything the /admin page shows. Needs the admin passcode (a long random
+-- secret). Wrong guesses are recorded and throttled: after 8 in 15 minutes the
+-- page locks until the window passes. Failures are returned, not raised, so the
+-- attempt record is kept.
 create or replace function public.aura_admin(p_key text)
-returns jsonb language plpgsql stable security definer set search_path = '' as $$
+returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_people jsonb;
 begin
+  if (select count(*) from public.aura_admin_attempts where created_at > now() - interval '15 minutes') >= 8 then
+    return jsonb_build_object('error', 'Too many wrong attempts. Try again in 15 minutes.');
+  end if;
   if not exists (
     select 1 from public.aura_admin_keys
     where key_hash = encode(sha256(convert_to(coalesce(p_key, ''), 'UTF8')), 'hex')
   ) then
-    raise exception 'Wrong passcode.';
+    insert into public.aura_admin_attempts default values;
+    delete from public.aura_admin_attempts where created_at < now() - interval '1 day';
+    return jsonb_build_object('error', 'Wrong passcode.');
   end if;
 
   select coalesce(jsonb_agg(p order by p.joined desc), '[]'::jsonb) into v_people
