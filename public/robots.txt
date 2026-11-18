@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /g/
+
+Sitemap: https://aura-check-xi.vercel.app/sitemap.xml

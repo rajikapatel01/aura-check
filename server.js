@@ -13,7 +13,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const PG_PORT = process.env.AURA_PG_PORT || '54999';
 const PSQL = process.env.AURA_PSQL || '/opt/homebrew/opt/postgresql@17/bin/psql';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.png': 'image/png' };
 
 // Function name → its arguments and their SQL types. Anything else is refused.
 const RPC = {
