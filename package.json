@@ -4,7 +4,8 @@
   "description": "Rate your friends' aura and see who tops the squad leaderboard.",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "db": "./scripts/local-db.sh",
+    "start": "./scripts/local-db.sh && node server.js"
   },
   "engines": {
     "node": ">=22.13"
