@@ -6,7 +6,7 @@
   "outputDirectory": "public",
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/g/:code", "destination": "/index.html" }
+    { "source": "/g/:code", "destination": "/" }
   ],
   "headers": [
     {

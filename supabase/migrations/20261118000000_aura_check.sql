@@ -252,21 +252,25 @@ begin
 end $$;
 
 -- Everything the /admin page shows. Needs the admin passcode (a long random
--- secret). Wrong guesses are recorded and throttled: after 8 in 15 minutes the
--- page locks until the window passes. Failures are returned, not raised, so the
+-- secret). Wrong guesses are recorded and throttled: after 8 in 15 minutes
+-- further guesses are refused. Failures are returned, not raised, so the
 -- attempt record is kept.
 create or replace function public.aura_admin(p_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_people jsonb;
 begin
-  if (select count(*) from public.aura_admin_attempts where created_at > now() - interval '15 minutes') >= 8 then
-    return jsonb_build_object('error', 'Too many wrong attempts. Try again in 15 minutes.');
-  end if;
+  -- The right passcode always works, so nobody can lock the owner out by
+  -- guessing. Only wrong guesses are counted and throttled; the lock makes the
+  -- count-then-record step happen one at a time.
   if not exists (
     select 1 from public.aura_admin_keys
     where key_hash = encode(sha256(convert_to(coalesce(p_key, ''), 'UTF8')), 'hex')
   ) then
+    perform pg_advisory_xact_lock(hashtext('aura_admin_attempts'));
+    if (select count(*) from public.aura_admin_attempts where created_at > now() - interval '15 minutes') >= 8 then
+      return jsonb_build_object('error', 'Too many wrong attempts. Try again in 15 minutes.');
+    end if;
     insert into public.aura_admin_attempts default values;
     delete from public.aura_admin_attempts where created_at < now() - interval '1 day';
     return jsonb_build_object('error', 'Wrong passcode.');
