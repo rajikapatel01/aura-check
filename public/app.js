@@ -9,13 +9,12 @@ const FACTORS = [
   { key: 'vibes', name: 'Vibe Check', desc: 'Immaculate energy' },
 ];
 const RING_LENGTH = 326.73; // circumference of the score ring (r = 52)
-const PUBLIC_CODE = 'EVERYONE'; // the open board on the landing page
 const LIST_LIMIT = 100; // rows shown before you need to search
 
 const app = document.getElementById('app');
 const state = { code: null, group: null, modal: null, timer: null, animate: false };
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const isPublic = () => state.code === PUBLIC_CODE;
+const isHome = () => !state.code; // no squad code in the address = the home page
 
 // --- helpers ---------------------------------------------------------------
 function h(tag, attrs, ...children) {
@@ -48,27 +47,9 @@ function mySquads() {
   } catch { return []; }
 }
 function rememberSquad(code, name) {
-  if (code === PUBLIC_CODE) return;
   const list = mySquads().filter((s) => s.code !== code);
   list.unshift({ code, name });
   store.set('aura-squads', JSON.stringify(list.slice(0, 20)));
-}
-
-// One random secret per browser ties this person's names on different boards
-// together, so the open board can show a single universal score.
-function personKey() {
-  let key = store.get('aura-person');
-  if (!key) {
-    const part = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
-    key = `${part()}${part()}`;
-    store.set('aura-person', key);
-  }
-  return key;
-}
-async function linkBoards() {
-  const tokens = [PUBLIC_CODE, ...mySquads().map((s) => s.code)].map((code) => store.get(tokenKey(code))).filter(Boolean);
-  if (!tokens.length) return;
-  try { await rpc('aura_link', { p_person: personKey(), p_tokens: tokens.slice(0, 30) }); } catch { /* scores just stay per board */ }
 }
 
 // Member count and this person's score in each of their squads, shown on the dashboard.
@@ -80,13 +61,12 @@ async function loadSquadInfo() {
     try {
       const g = await rpc('aura_group', { p_code: s.code, p_token: token });
       const mine = g.members.find((m) => m.id === g.me);
-      squadInfo[s.code] = { members: g.members.length, score: mine ? mine.score : null };
+      squadInfo[s.code] = { members: g.memberCount ?? g.members.length, score: mine ? mine.score : null };
       return true;
     } catch { return false; }
   }));
-  // Fill the numbers in, unless someone is rating or typing right now.
-  if (results.some(Boolean) && state.code === PUBLIC_CODE && state.group && !state.modal
-    && document.activeElement?.tagName !== 'INPUT') render();
+  // Fill the numbers in, unless someone is typing right now.
+  if (results.some(Boolean) && isHome() && document.activeElement?.tagName !== 'INPUT') render();
 }
 
 // The database lives in Supabase; the site only calls the aura_* functions there.
@@ -153,9 +133,9 @@ function initials(name) {
 const brand = () => h('a', { class: 'brand', href: '/', onclick: (e) => { e.preventDefault(); go('/'); } },
   h('span', { class: 'dot' }), h('b', null, 'aura'), 'check');
 
-// Link to the current board; with rateId it opens straight on rating that person.
+// Link to the current squad (or the home page); with rateId it opens straight on rating that person.
 function boardUrl(rateId) {
-  const path = isPublic() ? '/' : `/g/${state.code}`;
+  const path = isHome() ? '/' : `/g/${state.code}`;
   return `${location.origin}${path}${rateId ? `?rate=${rateId}` : ''}`;
 }
 
@@ -193,10 +173,10 @@ function form(onSubmit, ...children) {
 
 const nameInput = (id) => h('input', {
   type: 'text', id, name: 'name', maxlength: 24, required: true, value: store.get('aura-name') || '',
-  placeholder: isPublic() ? 'Name people know you by' : 'What your friends call you', autocomplete: 'nickname',
+  placeholder: 'What your friends call you', autocomplete: 'nickname',
 });
 
-// --- board pieces (shared by the public board and squads) -------------------
+// --- squad board pieces -----------------------------------------------------
 function podium(ranked) {
   const slot = (m, cls, place) => h('div', { class: `pod ${cls}${m ? '' : ' empty'}` },
     h('div', { class: 'avatar' }, m ? initials(m.name) : '?'),
@@ -239,80 +219,68 @@ function boardSections() {
   const me = g.members.find((m) => m.id === g.me);
   const ranked = g.members.filter((m) => m.score != null);
   const wantRate = Number(new URLSearchParams(location.search).get('rate'));
-  const inviter = g.members.find((m) => m.id === wantRate);
-  const open = isPublic();
   const sections = [];
 
+  // Until you join, the server sends no members and no scores, so there is only the door.
   if (!me) {
     sections.push(h('section', { class: 'card accent' },
-      h('h2', null, inviter ? `${inviter.name} wants an aura check` : open ? 'Get on the board' : 'Pull up to this squad'),
-      h('p', { class: 'sub' }, open
-        ? 'Drop your name to rate anyone here and get your own aura score.'
-        : 'Drop your name to rate the squad and get your own aura score.'),
+      h('h2', null, wantRate ? 'Someone wants an aura check' : 'Pull up to this squad'),
+      h('p', { class: 'sub' }, 'Drop your name to see the squad, rate them and get your own aura score. Only members can see scores.'),
       form(async (data) => {
         const res = await rpc('aura_join', { p_code: g.code, p_name: data.get('name') });
         store.set(tokenKey(g.code), res.token);
         store.set('aura-name', res.member.name);
         rememberSquad(g.code, g.name);
-        await linkBoards();
         await refresh();
         const target = state.group.members.find((m) => m.id === wantRate);
         if (target) openRate(target);
       },
       h('label', { for: 'joinName' }, 'Your name'),
       nameInput('joinName'),
-      h('button', { class: 'btn block', type: 'submit' }, inviter ? 'Join and rate' : "I'm in"))));
+      h('button', { class: 'btn block', type: 'submit' }, wantRate ? 'Join and rate' : "I'm in"))));
+    return { sections, me };
   }
 
-  // Scores between people only show on the open board. In a squad you only see your own.
-  if (open) {
-    sections.push(h('section', { class: 'card' },
-      h('h2', null, 'Top 3 aura farmers'),
-      h('p', { class: 'sub' }, !ranked.length ? 'No ratings yet. Be the first to rate someone.'
-        : 'Universal aura, out of everyone on Aura Check. They ate.'),
-      podium(ranked)));
-  }
+  sections.push(h('section', { class: 'card' },
+    h('h2', null, 'Top 3 aura farmers'),
+    h('p', { class: 'sub' }, ranked.length ? 'The squad has spoken. They ate.' : 'No ratings yet. Be the first to rate someone.'),
+    podium(ranked)));
 
-  if (me) {
-    const text = 'Aura check. Rate me, be real, no glazing.';
-    const url = boardUrl(me.id);
-    sections.push(h('section', { class: 'card my-aura' },
-      h('p', { class: 'eyebrow' }, open ? 'Your universal aura' : 'Your aura · this squad'),
-      scoreRing(me.score),
-      h('div', { class: 'tier' }, me.score == null ? 'No ratings yet. Go farm some aura.' : tier(me.score)),
-      me.score != null && h('p', { class: 'sub' }, open
-        ? `Rank ${ranked.indexOf(me) + 1} of ${ranked.length} · ${me.count} ${me.count === 1 ? 'rating' : 'ratings'} from all your boards`
-        : `Rated by ${me.count} ${me.count === 1 ? 'person' : 'people'} here · only you can see this`),
-      me.score != null && h('div', { class: 'bars' }, FACTORS.map((f) => h('div', { class: 'bar-row' },
-        h('span', null, f.name),
-        h('div', { class: 'bar' }, h('i', { style: `width:${me.factors[f.key] * 10}%` })),
-        h('span', { class: 'v' }, me.factors[f.key].toFixed(1))))),
-      h('div', { class: 'row', style: 'margin-top:20px' },
-        h('button', { class: 'btn', onclick: () => share(text, url, 'personal') }, 'Get my aura checked'),
-        h('a', { class: 'btn ghost', href: waLink(text, url), target: '_blank', rel: 'noopener', onclick: () => track('share', 'whatsapp') }, 'WhatsApp'))));
-  }
+  const text = 'Aura check. Rate me, be real, no glazing.';
+  const url = boardUrl(me.id);
+  sections.push(h('section', { class: 'card my-aura' },
+    h('p', { class: 'eyebrow' }, 'Your aura · this squad'),
+    scoreRing(me.score),
+    h('div', { class: 'tier' }, me.score == null ? 'No ratings yet. Go farm some aura.' : tier(me.score)),
+    me.score != null && h('p', { class: 'sub' },
+      `Rank ${ranked.indexOf(me) + 1} of ${ranked.length} · rated by ${me.count} ${me.count === 1 ? 'person' : 'people'}`),
+    me.score != null && h('div', { class: 'bars' }, FACTORS.map((f) => h('div', { class: 'bar-row' },
+      h('span', null, f.name),
+      h('div', { class: 'bar' }, h('i', { style: `width:${me.factors[f.key] * 10}%` })),
+      h('span', { class: 'v' }, me.factors[f.key].toFixed(1))))),
+    h('div', { class: 'row', style: 'margin-top:20px' },
+      h('button', { class: 'btn', onclick: () => share(text, url, 'personal') }, 'Get my aura checked'),
+      h('a', { class: 'btn ghost', href: waLink(text, url), target: '_blank', rel: 'noopener', onclick: () => track('share', 'whatsapp') }, 'WhatsApp'))));
 
   const big = g.members.length > 8;
   sections.push(h('section', { class: 'card' },
-    h('h2', null, open ? 'Rate anyone' : 'Rate the squad'),
-    h('p', { class: 'sub' }, !me ? 'Join to start rating.'
-      : open ? 'Everyone on Aura Check. Tap Rate on anybody. It stays anonymous, fr.'
-        : 'Tap Rate to drop your rating. It stays anonymous, and scores here stay private.'),
+    h('h2', null, 'Squad leaderboard'),
+    h('p', { class: 'sub' }, 'Tap Rate to drop your rating. It stays anonymous, and only this squad can see these scores.'),
     big && h('input', { type: 'text', id: 'filter', class: 'filter', placeholder: 'Search a name', autocomplete: 'off', 'aria-label': 'Search a name', oninput: applyFilter }),
     h('ul', { class: 'list' }, g.members.map((m, i) => {
       const rankNo = ranked.indexOf(m);
       const rated = Boolean(g.myRatings[m.id]);
       return h('li', { class: m.id === g.me ? 'is-me' : null, style: `--i:${Math.min(i, 12)}`, 'data-name': m.name.toLowerCase() },
-        open && h('span', { class: `rank${rankNo >= 0 && rankNo < 3 ? ' top' : ''}` }, rankNo < 0 ? '–' : String(rankNo + 1).padStart(2, '0')),
+        h('span', { class: `rank${rankNo >= 0 && rankNo < 3 ? ' top' : ''}` }, rankNo < 0 ? '–' : String(rankNo + 1).padStart(2, '0')),
         h('span', { class: 'avatar-sm' }, initials(m.name)),
         h('div', { class: 'who' },
           h('div', { class: 'name' }, m.name, m.id === g.me && h('span', { class: 'you-tag' }, 'You')),
-          (open || m.id === g.me) && h('div', { class: 'meta' }, m.count ? `${tier(m.score)} · ${m.count} ${m.count === 1 ? 'rating' : 'ratings'}` : 'Not rated yet')),
-        (open || m.id === g.me) && h('span', { class: `score${m.score == null ? ' none' : ''}` }, m.score ?? '—'),
-        me && m.id !== g.me && h('button', { class: `btn small${rated ? ' ghost' : ''}`, onclick: () => openRate(m) }, rated ? 'Edit' : 'Rate'));
+          h('div', { class: 'meta' }, m.count ? `${tier(m.score)} · ${m.count} ${m.count === 1 ? 'rating' : 'ratings'}` : 'Not rated yet')),
+        h('span', { class: `score${m.score == null ? ' none' : ''}` }, m.score ?? '—'),
+        m.id !== g.me && h('button', { class: `btn small${rated ? ' ghost' : ''}`, onclick: () => openRate(m) }, rated ? 'Edit' : 'Rate'));
     })),
     h('p', { class: 'sub center', id: 'no-match', hidden: true }, 'Nobody by that name yet.'),
-    g.members.length > LIST_LIMIT && h('p', { class: 'sub center' }, `Showing the ${open ? 'top' : 'first'} ${LIST_LIMIT}. Search to find anyone.`)));
+    g.members.length > LIST_LIMIT && h('p', { class: 'sub center' }, `Showing the top ${LIST_LIMIT}. Search to find anyone.`)));
 
   return { sections, me };
 }
@@ -320,7 +288,6 @@ function boardSections() {
 // --- home: the combined dashboard --------------------------------------------
 function renderHome() {
   document.title = 'Aura Check';
-  const { sections, me } = boardSections();
   const squads = mySquads();
 
   const page = [
@@ -331,9 +298,7 @@ function renderHome() {
       h('div', { class: 'rings', 'aria-hidden': 'true' }, h('span'), h('span'), h('span')),
       h('p', { class: 'eyebrow' }, 'No cap, just aura'),
       h('h1', null, "What's your ", h('em', null, 'aura'), '?'),
-      h('p', { class: 'lead' }, 'Rate anyone. Get rated by everyone. Or start a squad for just your people. No glazing allowed.')),
-    ...sections,
-    h('h3', { class: 'section-title' }, 'Squads'),
+      h('p', { class: 'lead' }, 'Start a squad, rate your people and get rated back. Scores stay inside the squad. No glazing allowed.')),
     h('section', { class: 'card' },
       h('h2', null, squads.length > 0 ? `Your squads (${squads.length})` : 'Your squads'),
       squads.length === 0
@@ -351,13 +316,12 @@ function renderHome() {
         }))),
     h('section', { class: 'card' },
       h('h2', null, squads.length > 0 ? 'Start another squad' : 'Start a squad'),
-      h('p', { class: 'sub' }, 'A separate board for just your group. You get a link to drop in the group chat. Make as many as you want.'),
+      h('p', { class: 'sub' }, 'A private board for just your group. You get a link to drop in the group chat. Make as many as you want.'),
       form(async (data) => {
         const res = await rpc('aura_create_group', { p_group_name: data.get('groupName'), p_name: data.get('name') });
         store.set(tokenKey(res.code), res.token);
         store.set('aura-name', res.member.name);
         rememberSquad(res.code, String(data.get('groupName')).trim());
-        await linkBoards();
         go(`/g/${res.code}`);
       },
       h('label', { for: 'groupName' }, 'Squad name'),
@@ -376,14 +340,15 @@ function renderHome() {
       h('div', { class: 'row' },
         h('input', { type: 'text', id: 'code', name: 'code', maxlength: 12, required: true, placeholder: 'ABC123', autocomplete: 'off', style: 'text-transform:uppercase;flex:2 1 140px' }),
         h('button', { class: 'btn ghost', type: 'submit', style: 'flex:1 1 90px' }, 'Pull up')))),
-    h('p', { class: 'foot' }, 'Ratings are anonymous. Only averages show. Keep it a W.'),
+    h('p', { class: 'foot' }, 'Ratings are anonymous. Only your squad sees the scores. Keep it a W.'),
   ];
-  mount(page, me);
+  mount(page);
 }
 
 // --- squad page --------------------------------------------------------------
 function renderSquad() {
   const g = state.group;
+  const count = g.memberCount ?? g.members.length;
   document.title = `${g.name} · Aura Check`;
   const { sections, me } = boardSections();
   if (me) rememberSquad(g.code, g.name);
@@ -394,7 +359,7 @@ function renderSquad() {
     h('header', { class: 'squad-head' },
       h('p', { class: 'eyebrow' }, 'Squad'),
       h('h1', null, g.name),
-      h('p', null, `${g.members.length} ${g.members.length === 1 ? 'member' : 'members'} · code `, h('span', { class: 'code-pill' }, g.code))),
+      h('p', null, `${count} ${count === 1 ? 'member' : 'members'} · code `, h('span', { class: 'code-pill' }, g.code))),
     ...sections,
     h('p', { class: 'foot' }, 'Aura is the average of all six ratings × 100, out of 1000. Only averages show, so nobody sees who gave what.'),
   ], me);
@@ -418,7 +383,7 @@ function mount(children, me) {
   if (animate && num && me && me.score != null) countUp(num, me.score);
 }
 
-const render = () => (isPublic() ? renderHome() : renderSquad());
+const render = () => (isHome() ? renderHome() : renderSquad());
 
 function countUp(el, to) {
   const start = performance.now() + 350;
@@ -518,7 +483,8 @@ async function route() {
   clearInterval(state.timer);
   closeModal();
   const match = location.pathname.match(/^\/g\/([A-Za-z0-9]+)\/?$/);
-  state.code = match ? match[1].toUpperCase() : PUBLIC_CODE;
+  state.code = match ? match[1].toUpperCase() : null;
+  state.group = null;
   app.classList.remove('animate');
   if (!SUPABASE_URL || !SUPABASE_KEY) {
     app.replaceChildren(
@@ -528,8 +494,15 @@ async function route() {
         h('p', { class: 'sub' }, 'Aura Check is being set up. Check back soon.')));
     return;
   }
-  app.replaceChildren(h('p', { class: 'center muted', style: 'margin-top:80px' }, 'Loading…'));
   state.animate = true;
+  if (isHome()) {
+    // Home has no board of its own: your squads, and the forms to start or join one.
+    renderHome();
+    window.scrollTo(0, 0);
+    loadSquadInfo();
+    return;
+  }
+  app.replaceChildren(h('p', { class: 'center muted', style: 'margin-top:80px' }, 'Loading…'));
   try {
     await refresh();
   } catch (err) {
@@ -548,8 +521,6 @@ async function route() {
     refresh().catch(() => {});
   }, 8000);
 
-  if (state.code === PUBLIC_CODE) loadSquadInfo();
-
   const g = state.group;
   const wantRate = Number(new URLSearchParams(location.search).get('rate'));
   const target = g.me && wantRate !== g.me && g.members.find((m) => m.id === wantRate);
@@ -557,5 +528,5 @@ async function route() {
 }
 
 window.addEventListener('popstate', route);
-linkBoards().finally(route);
+route();
 track('visit');

@@ -22,7 +22,6 @@ const RPC = {
   aura_join: { p_code: 'text', p_name: 'text' },
   aura_rate: { p_code: 'text', p_token: 'text', p_target: 'bigint', p_scores: 'jsonb' },
   aura_track: { p_visitor: 'text', p_event: 'text', p_kind: 'text', p_code: 'text', p_token: 'text' },
-  aura_link: { p_person: 'text', p_tokens: 'text[]' },
   aura_admin: { p_key: 'text' },
 };
 
