@@ -22,6 +22,7 @@ const RPC = {
   aura_join: { p_code: 'text', p_name: 'text' },
   aura_rate: { p_code: 'text', p_token: 'text', p_target: 'bigint', p_scores: 'jsonb' },
   aura_track: { p_visitor: 'text', p_event: 'text', p_kind: 'text', p_code: 'text', p_token: 'text' },
+  aura_link: { p_person: 'text', p_tokens: 'text[]' },
   aura_admin: { p_key: 'text' },
 };
 
@@ -37,7 +38,9 @@ function callRpc(fn, body, res) {
   // The request body goes in as one quoted psql variable; each argument is read out of it by name.
   const list = Object.entries(args)
     .filter(([name]) => parsed[name] !== undefined)
-    .map(([name, type]) => `${name} => (:'body'::jsonb ${type === 'jsonb' ? '->' : '->>'} '${name}')::${type}`)
+    .map(([name, type]) => (type === 'text[]'
+      ? `${name} => array(select jsonb_array_elements_text(:'body'::jsonb -> '${name}'))`
+      : `${name} => (:'body'::jsonb ${type === 'jsonb' ? '->' : '->>'} '${name}')::${type}`))
     .join(', ');
   const sql = `\\set VERBOSITY verbose\nselect public.${fn}(${list});\n`;
   const child = execFile(PSQL, ['-h', '127.0.0.1', '-p', PG_PORT, '-d', 'aura', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-v', `body=${JSON.stringify(parsed)}`],

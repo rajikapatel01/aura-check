@@ -54,6 +54,23 @@ function rememberSquad(code, name) {
   store.set('aura-squads', JSON.stringify(list.slice(0, 20)));
 }
 
+// One random secret per browser ties this person's names on different boards
+// together, so the open board can show a single universal score.
+function personKey() {
+  let key = store.get('aura-person');
+  if (!key) {
+    const part = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
+    key = `${part()}${part()}`;
+    store.set('aura-person', key);
+  }
+  return key;
+}
+async function linkBoards() {
+  const tokens = [PUBLIC_CODE, ...mySquads().map((s) => s.code)].map((code) => store.get(tokenKey(code))).filter(Boolean);
+  if (!tokens.length) return;
+  try { await rpc('aura_link', { p_person: personKey(), p_tokens: tokens.slice(0, 30) }); } catch { /* scores just stay per board */ }
+}
+
 // Member count and this person's score in each of their squads, shown on the dashboard.
 const squadInfo = {};
 async function loadSquadInfo() {
@@ -236,6 +253,8 @@ function boardSections() {
         const res = await rpc('aura_join', { p_code: g.code, p_name: data.get('name') });
         store.set(tokenKey(g.code), res.token);
         store.set('aura-name', res.member.name);
+        rememberSquad(g.code, g.name);
+        await linkBoards();
         await refresh();
         const target = state.group.members.find((m) => m.id === wantRate);
         if (target) openRate(target);
@@ -245,21 +264,25 @@ function boardSections() {
       h('button', { class: 'btn block', type: 'submit' }, inviter ? 'Join and rate' : "I'm in"))));
   }
 
-  sections.push(h('section', { class: 'card' },
-    h('h2', null, 'Top 3 aura farmers'),
-    h('p', { class: 'sub' }, !ranked.length ? 'No ratings yet. Be the first to rate someone.'
-      : open ? 'Out of everyone on Aura Check. They ate.' : 'They ate and left no crumbs.'),
-    podium(ranked)));
+  // Scores between people only show on the open board. In a squad you only see your own.
+  if (open) {
+    sections.push(h('section', { class: 'card' },
+      h('h2', null, 'Top 3 aura farmers'),
+      h('p', { class: 'sub' }, !ranked.length ? 'No ratings yet. Be the first to rate someone.'
+        : 'Universal aura, out of everyone on Aura Check. They ate.'),
+      podium(ranked)));
+  }
 
   if (me) {
     const text = 'Aura check. Rate me, be real, no glazing.';
     const url = boardUrl(me.id);
     sections.push(h('section', { class: 'card my-aura' },
-      h('p', { class: 'eyebrow' }, open ? 'Your aura · everyone' : 'Your aura · this squad'),
+      h('p', { class: 'eyebrow' }, open ? 'Your universal aura' : 'Your aura · this squad'),
       scoreRing(me.score),
       h('div', { class: 'tier' }, me.score == null ? 'No ratings yet. Go farm some aura.' : tier(me.score)),
-      me.score != null && h('p', { class: 'sub' },
-        `Rank ${ranked.indexOf(me) + 1} of ${ranked.length} · rated by ${me.count} ${me.count === 1 ? 'person' : 'people'}`),
+      me.score != null && h('p', { class: 'sub' }, open
+        ? `Rank ${ranked.indexOf(me) + 1} of ${ranked.length} · ${me.count} ${me.count === 1 ? 'rating' : 'ratings'} from all your boards`
+        : `Rated by ${me.count} ${me.count === 1 ? 'person' : 'people'} here · only you can see this`),
       me.score != null && h('div', { class: 'bars' }, FACTORS.map((f) => h('div', { class: 'bar-row' },
         h('span', null, f.name),
         h('div', { class: 'bar' }, h('i', { style: `width:${me.factors[f.key] * 10}%` })),
@@ -271,25 +294,25 @@ function boardSections() {
 
   const big = g.members.length > 8;
   sections.push(h('section', { class: 'card' },
-    h('h2', null, open ? 'Rate anyone' : 'Aura leaderboard'),
+    h('h2', null, open ? 'Rate anyone' : 'Rate the squad'),
     h('p', { class: 'sub' }, !me ? 'Join to start rating.'
       : open ? 'Everyone on Aura Check. Tap Rate on anybody. It stays anonymous, fr.'
-        : 'Tap Rate to drop your rating. It stays anonymous, fr.'),
+        : 'Tap Rate to drop your rating. It stays anonymous, and scores here stay private.'),
     big && h('input', { type: 'text', id: 'filter', class: 'filter', placeholder: 'Search a name', autocomplete: 'off', 'aria-label': 'Search a name', oninput: applyFilter }),
     h('ul', { class: 'list' }, g.members.map((m, i) => {
       const rankNo = ranked.indexOf(m);
       const rated = Boolean(g.myRatings[m.id]);
       return h('li', { class: m.id === g.me ? 'is-me' : null, style: `--i:${Math.min(i, 12)}`, 'data-name': m.name.toLowerCase() },
-        h('span', { class: `rank${rankNo >= 0 && rankNo < 3 ? ' top' : ''}` }, rankNo < 0 ? '–' : String(rankNo + 1).padStart(2, '0')),
+        open && h('span', { class: `rank${rankNo >= 0 && rankNo < 3 ? ' top' : ''}` }, rankNo < 0 ? '–' : String(rankNo + 1).padStart(2, '0')),
         h('span', { class: 'avatar-sm' }, initials(m.name)),
         h('div', { class: 'who' },
           h('div', { class: 'name' }, m.name, m.id === g.me && h('span', { class: 'you-tag' }, 'You')),
-          h('div', { class: 'meta' }, m.count ? `${tier(m.score)} · ${m.count} ${m.count === 1 ? 'rating' : 'ratings'}` : 'Not rated yet')),
-        h('span', { class: `score${m.score == null ? ' none' : ''}` }, m.score ?? '—'),
+          (open || m.id === g.me) && h('div', { class: 'meta' }, m.count ? `${tier(m.score)} · ${m.count} ${m.count === 1 ? 'rating' : 'ratings'}` : 'Not rated yet')),
+        (open || m.id === g.me) && h('span', { class: `score${m.score == null ? ' none' : ''}` }, m.score ?? '—'),
         me && m.id !== g.me && h('button', { class: `btn small${rated ? ' ghost' : ''}`, onclick: () => openRate(m) }, rated ? 'Edit' : 'Rate'));
     })),
     h('p', { class: 'sub center', id: 'no-match', hidden: true }, 'Nobody by that name yet.'),
-    g.members.length > LIST_LIMIT && h('p', { class: 'sub center' }, `Showing the top ${LIST_LIMIT}. Search to find anyone.`)));
+    g.members.length > LIST_LIMIT && h('p', { class: 'sub center' }, `Showing the ${open ? 'top' : 'first'} ${LIST_LIMIT}. Search to find anyone.`)));
 
   return { sections, me };
 }
@@ -334,6 +357,7 @@ function renderHome() {
         store.set(tokenKey(res.code), res.token);
         store.set('aura-name', res.member.name);
         rememberSquad(res.code, String(data.get('groupName')).trim());
+        await linkBoards();
         go(`/g/${res.code}`);
       },
       h('label', { for: 'groupName' }, 'Squad name'),
@@ -533,5 +557,5 @@ async function route() {
 }
 
 window.addEventListener('popstate', route);
-route();
+linkBoards().finally(route);
 track('visit');
