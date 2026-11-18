@@ -6,3 +6,4 @@ node_modules/
 supabase/.temp/
 .env*
 firebase-debug.log
+.firebase/
